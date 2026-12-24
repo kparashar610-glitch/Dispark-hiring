@@ -32,6 +32,13 @@ export const studentsApi = {
   get: (id) => api.get(`/students/${id}`),
   create: (data) => api.post('/students', data),
   update: (id, data) => api.put(`/students/${id}`, data),
+  importExcel: (file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post('/students/import-excel', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
   profileChangeRequests: () => api.get('/students/profile-change-requests/pending'),
   reviewProfileChangeRequest: (id, payload) =>
     api.put(`/students/profile-change-requests/${id}`, payload),
@@ -42,6 +49,7 @@ export const drivesApi = {
   create: (data) => api.post('/drives', data),
   update: (id, data) => api.put(`/drives/${id}`, data),
   assignStudents: (id, studentIds) => api.post(`/drives/${id}/assign-students`, { student_ids: studentIds }),
+  registeredStudents: (id) => api.get(`/drives/${id}/registered-students`),
 };
 
 export const questionsApi = {
@@ -155,7 +163,13 @@ export const securityApi = {
 export const adminSystemApi = {
   analytics: (params) => api.get('/admin/analytics/dashboard', { params }),
   employees: () => api.get('/admin/employees'),
+  getEmployee: (id) => api.get(`/admin/employees/${id}`),
   createEmployee: (data) => api.post('/admin/employees', data),
   toggleEmployee: (id, isActive) => api.put(`/admin/employees/${id}`, { is_active: isActive }),
+  updateEmployee: (id, data) => api.patch(`/admin/employees/${id}`, data),
+  resetEmployeePassword: (id, newPassword) =>
+    api.post(`/admin/employees/${id}/reset-password`, { new_password: newPassword }),
   auditLogs: (params) => api.get('/admin/audit-logs', { params }),
+  driveStats: (driveId) => api.get(`/admin/drives/${driveId}/stats`),
+  examAssignedStudents: (examId) => api.get(`/admin/exams/${examId}/assigned-students`),
 };

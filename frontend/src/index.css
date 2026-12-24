@@ -207,3 +207,19 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #15803d;
 }
+
+/* Premium dashboard micro-animations */
+@keyframes dashFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.dash-fade-up {
+  animation: dashFadeUp 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
+}

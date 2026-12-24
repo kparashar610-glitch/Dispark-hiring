@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from app.database.session import get_db
 from app.models.auth import User
-from app.models.recruitment import CampusDrive, DriveCollege, StudentDriveRegistration
+from app.models.recruitment import CampusDrive, College, DriveCollege, Student, StudentDriveRegistration
 from app.schemas.common import AssignStudentsRequest, DriveCreate, DriveUpdate
 from app.security.dependencies import require_roles
 from app.services.audit_service import record_audit_log
@@ -125,3 +125,39 @@ def assign_students_to_drive(
     )
     db.commit()
     return {"assigned_count": added}
+
+
+@router.get("/{drive_id}/registered-students")
+def list_registered_students(
+    drive_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles("SUPER_ADMIN", "HR_ADMIN")),
+):
+    """Return all students registered / assigned to this drive."""
+    drive = db.query(CampusDrive).filter(CampusDrive.id == drive_id).first()
+    if not drive:
+        raise HTTPException(status_code=404, detail="Drive not found")
+
+    rows = (
+        db.query(StudentDriveRegistration, Student, College)
+        .join(Student, StudentDriveRegistration.student_id == Student.id)
+        .join(College, Student.college_id == College.id)
+        .filter(StudentDriveRegistration.drive_id == drive_id)
+        .order_by(StudentDriveRegistration.registered_at.desc())
+        .all()
+    )
+    return [
+        {
+            "student_id": s.id,
+            "student_code": s.student_code,
+            "full_name": s.full_name,
+            "email": s.email,
+            "mobile_number": s.mobile_number,
+            "branch": s.branch,
+            "graduation_year": s.graduation_year,
+            "college_name": c.name,
+            "registration_status": reg.registration_status,
+            "registered_at": reg.registered_at.isoformat(),
+        }
+        for reg, s, c in rows
+    ]

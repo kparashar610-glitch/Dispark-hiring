@@ -433,5 +433,19 @@ class EmployeeToggle(BaseModel):
     is_active: bool
 
 
+class EmployeeUpdate(BaseModel):
+    full_name: Optional[str] = None
+    mobile: Optional[str] = None
+    employee_code: Optional[str] = None
+    department: Optional[str] = None
+    designation: Optional[str] = None
+    expertise_areas: Optional[str] = None
+    account_status: Optional[Literal["ACTIVE", "INACTIVE"]] = None
+
+
+class EmployeeResetPassword(BaseModel):
+    new_password: str = Field(min_length=6)
+
+
 class AssignExaminersRequest(BaseModel):
     examiner_ids: List[int]

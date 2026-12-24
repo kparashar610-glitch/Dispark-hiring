@@ -17,8 +17,15 @@ from app.models.examination import (
     StudentExaminationAttempt,
 )
 from app.models.interview import InterviewEvaluation, InterviewRound, InterviewSchedule, Interviewer
-from app.models.recruitment import CampusDrive, College, Student, StudentDriveRegistration
-from app.schemas.common import EmployeeCreate, EmployeeToggle
+from app.models.recruitment import (
+    CampusDrive,
+    College,
+    Student,
+    StudentDriveRegistration,
+    StudentProfileChangeRequest,
+)
+from app.models.security import CandidateExamRestriction, ExaminationActivityLog
+from app.schemas.common import EmployeeCreate, EmployeeToggle, EmployeeUpdate, EmployeeResetPassword
 from app.security.dependencies import get_assigned_exam_ids, require_roles
 from app.security.password import hash_password
 from app.services.audit_service import record_audit_log
@@ -153,6 +160,60 @@ def analytics_dashboard(
     shortlisted = db.query(InterviewSchedule).count()
     selected = db.query(InterviewEvaluation).filter(InterviewEvaluation.decision == "SELECTED").count()
 
+    # Action center & operational alerts
+    if role_name in ("SUPER_ADMIN", "HR_ADMIN"):
+        pending_student_approvals = (
+            db.query(User).filter(User.account_status == "PENDING_APPROVAL").count()
+        )
+        pending_profile_requests = (
+            db.query(StudentProfileChangeRequest)
+            .filter(StudentProfileChangeRequest.status == "PENDING")
+            .count()
+        )
+    else:
+        pending_student_approvals = 0
+        pending_profile_requests = 0
+
+    restrictions_q = db.query(CandidateExamRestriction).filter(
+        CandidateExamRestriction.is_active == True
+    )
+    if assigned_exam_ids is not None:
+        restrictions_q = (
+            restrictions_q.filter(CandidateExamRestriction.exam_id.in_(assigned_exam_ids))
+            if assigned_exam_ids
+            else restrictions_q.filter(False)
+        )
+    active_restrictions = restrictions_q.count()
+
+    violations_q = db.query(ExaminationActivityLog).filter(
+        ExaminationActivityLog.admin_review_status == "PENDING",
+        ExaminationActivityLog.severity.in_(["WARNING", "HIGH", "CRITICAL"]),
+    )
+    if assigned_exam_ids is not None:
+        violations_q = (
+            violations_q.join(
+                StudentExaminationAttempt,
+                ExaminationActivityLog.attempt_id == StudentExaminationAttempt.id,
+            ).filter(StudentExaminationAttempt.exam_id.in_(assigned_exam_ids))
+            if assigned_exam_ids
+            else violations_q.filter(False)
+        )
+    flagged_violations = violations_q.count()
+
+    now_utc = utc_now()
+    exams_scope_q = db.query(Examination)
+    if assigned_exam_ids is not None:
+        exams_scope_q = (
+            exams_scope_q.filter(Examination.id.in_(assigned_exam_ids))
+            if assigned_exam_ids
+            else exams_scope_q.filter(False)
+        )
+    scoped_exams = exams_scope_q.order_by(Examination.created_at.desc()).all()
+    published_examinations = sum(1 for e in scoped_exams if e.is_published)
+    upcoming_examinations = sum(
+        1 for e in scoped_exams if e.is_published and e.end_window and e.end_window >= now_utc
+    )
+
     # Chart 1: College-wise average percentage
     col_stats = {}
     for res, _, _, col, _, _ in eval_rows:
@@ -177,6 +238,7 @@ def analytics_dashboard(
         drive_participation.append(
             {
                 "drive": drv.drive_code,
+                "title": drv.title,
                 "students": stu_count,
                 "avg_marks": round(sum(marks) / len(marks), 2) if marks else 0,
             }
@@ -191,12 +253,137 @@ def analytics_dashboard(
     )
     interview_selection = [{"decision": dec, "count": cnt} for dec, cnt in dec_counts]
 
+    # Chart 5: Hiring funnel
+    total_assigned = pending_exams + ongoing_exams + submitted_exams
+    hiring_funnel = [
+        {"stage": "Registered", "count": total_students},
+        {"stage": "Assigned", "count": total_assigned},
+        {"stage": "Submitted", "count": submitted_exams},
+        {"stage": "Passed", "count": passed_students},
+        {"stage": "Shortlisted", "count": shortlisted},
+        {"stage": "Selected", "count": selected},
+    ]
+
+    # Chart 6: Score distribution histogram
+    score_buckets = [
+        ("0–25%", 0, 25),
+        ("26–50%", 25.0001, 50),
+        ("51–75%", 50.0001, 75),
+        ("76–100%", 75.0001, 1000),
+    ]
+    score_distribution = [
+        {
+            "band": label,
+            "count": sum(1 for pct in percentages if low <= pct <= high),
+        }
+        for label, low, high in score_buckets
+    ]
+
+    # Chart 7: Branch breakdown (candidates & average CGPA)
+    branch_map: dict[str, dict] = {}
+    for branch_name, cgpa_val in db.query(Student.branch, Student.cgpa).all():
+        key = (branch_name or "Other").strip() or "Other"
+        entry = branch_map.setdefault(key, {"students": 0, "cgpa_sum": 0.0, "cgpa_cnt": 0})
+        entry["students"] += 1
+        if cgpa_val is not None:
+            entry["cgpa_sum"] += float(cgpa_val)
+            entry["cgpa_cnt"] += 1
+    branch_breakdown = sorted(
+        [
+            {
+                "branch": name,
+                "students": stats["students"],
+                "avg_cgpa": round(stats["cgpa_sum"] / stats["cgpa_cnt"], 2)
+                if stats["cgpa_cnt"]
+                else 0.0,
+            }
+            for name, stats in branch_map.items()
+        ],
+        key=lambda item: item["students"],
+        reverse=True,
+    )[:6]
+
+    # Feature: Top performers leaderboard
+    top_performers = [
+        {
+            "attempt_id": attempt.id,
+            "student_name": stu.full_name,
+            "college": col.code,
+            "branch": stu.branch,
+            "exam_title": ex.title,
+            "obtained_marks": float(res.obtained_marks),
+            "total_marks": float(res.total_marks),
+            "percentage": round(_dashboard_percentage(res.percentage), 2),
+            "pass_fail_status": res.pass_fail_status,
+        }
+        for res, attempt, stu, col, ex, _ in sorted(
+            eval_rows,
+            key=lambda row: _dashboard_percentage(row[0].percentage),
+            reverse=True,
+        )[:5]
+    ]
+
+    # Feature: Exam health summary
+    exam_health = []
+    for ex in scoped_exams[:6]:
+        ex_assigned = (
+            db.query(StudentExaminationAssignment)
+            .filter(StudentExaminationAssignment.exam_id == ex.id)
+            .count()
+        )
+        ex_submitted = (
+            db.query(StudentExaminationAssignment)
+            .filter(
+                StudentExaminationAssignment.exam_id == ex.id,
+                StudentExaminationAssignment.status.in_(
+                    ["SUBMITTED", "AUTO_SUBMITTED", "UNDER_REVIEW", "DISQUALIFIED", "EXPIRED"]
+                ),
+            )
+            .count()
+        )
+        ex_ongoing = (
+            db.query(StudentExaminationAttempt)
+            .filter(
+                StudentExaminationAttempt.exam_id == ex.id,
+                StudentExaminationAttempt.status == "IN_PROGRESS",
+            )
+            .count()
+        )
+        ex_eval = [r for r, _, _, _, e_obj, _ in eval_rows if e_obj.id == ex.id]
+        ex_avg = (
+            round(sum(_dashboard_percentage(r.percentage) for r in ex_eval) / len(ex_eval), 1)
+            if ex_eval
+            else 0.0
+        )
+        ex_pass = (
+            round(sum(1 for r in ex_eval if r.pass_fail_status == "PASS") / len(ex_eval) * 100, 1)
+            if ex_eval
+            else 0.0
+        )
+        exam_health.append(
+            {
+                "exam_id": ex.id,
+                "exam_code": ex.exam_code,
+                "title": ex.title,
+                "status": ex.status,
+                "is_published": ex.is_published,
+                "duration_minutes": ex.duration_minutes,
+                "assigned": ex_assigned,
+                "submitted": ex_submitted,
+                "ongoing": ex_ongoing,
+                "avg_percentage": ex_avg,
+                "pass_rate": ex_pass,
+            }
+        )
+
     return {
         "kpis": {
             "total_students": total_students,
             "total_colleges": total_colleges,
             "active_drives": active_drives,
             "total_examinations": total_exams,
+            "published_examinations": published_examinations,
+            "upcoming_examinations": upcoming_examinations,
             "ongoing_examinations": ongoing_exams,
             "submitted_examinations": submitted_exams,
             "pending_examinations": pending_exams,
@@ -205,6 +392,10 @@ def analytics_dashboard(
             "shortlisted_for_interview": shortlisted,
             "selected_candidates": selected,
             "average_percentage": avg_percentage,
+            "pending_student_approvals": pending_student_approvals,
+            "pending_profile_requests": pending_profile_requests,
+            "active_restrictions": active_restrictions,
+            "flagged_violations": flagged_violations,
         },
         "charts": {
             "recruitment_trend": recruitment_trend,
@@ -212,6 +403,11 @@ def analytics_dashboard(
             "pass_fail_distribution": pass_fail_distribution,
             "drive_participation": drive_participation,
             "interview_selection": interview_selection,
+            "hiring_funnel": hiring_funnel,
+            "score_distribution": score_distribution,
+            "branch_breakdown": branch_breakdown,
+            "top_performers": top_performers,
+            "exam_health": exam_health,
         },
     }
 
@@ -343,3 +539,179 @@ def list_audit_logs(
         }
         for log, u in rows
     ]
+
+
+# --- New Feature: Get full employee detail (last login + exam scope) ---
+@router.get("/employees/{user_id}")
+def get_employee(
+    user_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles("SUPER_ADMIN")),
+):
+    row = (
+        db.query(User, Role)
+        .join(Role, User.role_id == Role.id)
+        .filter(User.id == user_id)
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    u, r = row
+    assigned_exams = []
+    if r.name == "EXAMINER":
+        from app.models.examination import Examination
+        rows = (
+            db.query(ExamExaminerAssignment, Examination)
+            .join(Examination, ExamExaminerAssignment.exam_id == Examination.id)
+            .filter(ExamExaminerAssignment.user_id == user_id)
+            .all()
+        )
+        assigned_exams = [
+            {"exam_id": ex.id, "exam_code": ex.exam_code, "title": ex.title}
+            for _, ex in rows
+        ]
+    return {
+        "id": u.id,
+        "full_name": u.full_name,
+        "email": u.email,
+        "mobile": u.mobile,
+        "employee_code": u.employee_code,
+        "department": u.department,
+        "role": r.name,
+        "account_status": u.account_status,
+        "is_active": u.is_active,
+        "last_login_at": u.last_login_at.isoformat() if u.last_login_at else None,
+        "assigned_exams": assigned_exams,
+    }
+
+
+# --- New Feature: Edit employee details ---
+@router.patch("/employees/{user_id}")
+def update_employee(
+    user_id: int,
+    payload: EmployeeUpdate,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_roles("SUPER_ADMIN")),
+):
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    data = payload.model_dump(exclude_unset=True)
+    account_status = data.pop("account_status", None)
+    for k, v in data.items():
+        setattr(user, k, v)
+    if account_status is not None:
+        user.account_status = account_status
+        user.is_active = account_status == "ACTIVE"
+        if not user.is_active:
+            db.query(UserSession).filter(
+                UserSession.user_id == user.id, UserSession.is_active == True
+            ).update({"is_active": False, "revoked_at": utc_now()})
+    # Update interviewer designation/expertise if applicable
+    interviewer = db.query(Interviewer).filter(Interviewer.user_id == user_id).first()
+    if interviewer:
+        if "designation" in data:
+            interviewer.designation = data["designation"]
+        if "expertise_areas" in data:
+            interviewer.expertise_areas = data["expertise_areas"]
+    record_audit_log(db, user_id=actor.id, action="UPDATE_EMPLOYEE", entity_type="User", entity_id=str(user.id))
+    db.commit()
+    return {"message": "Employee updated"}
+
+
+# --- New Feature: Reset employee password ---
+@router.post("/employees/{user_id}/reset-password")
+def reset_employee_password(
+    user_id: int,
+    payload: EmployeeResetPassword,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_roles("SUPER_ADMIN")),
+):
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    user.password_hash = hash_password(payload.new_password)
+    # Revoke all active sessions
+    db.query(UserSession).filter(
+        UserSession.user_id == user.id, UserSession.is_active == True
+    ).update({"is_active": False, "revoked_at": utc_now()})
+    record_audit_log(db, user_id=actor.id, action="RESET_PASSWORD", entity_type="User", entity_id=str(user.id))
+    db.commit()
+    return {"message": "Password reset successfully"}
+
+
+# --- New Feature: Drive stats (registered count + colleges) ---
+@router.get("/drives/{drive_id}/stats")
+def drive_stats(
+    drive_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles("SUPER_ADMIN", "HR_ADMIN")),
+):
+    from app.models.recruitment import DriveCollege, College, StudentDriveRegistration
+    registered_count = db.query(StudentDriveRegistration).filter(
+        StudentDriveRegistration.drive_id == drive_id
+    ).count()
+    college_rows = (
+        db.query(College)
+        .join(DriveCollege, DriveCollege.college_id == College.id)
+        .filter(DriveCollege.drive_id == drive_id)
+        .all()
+    )
+    return {
+        "registered_count": registered_count,
+        "colleges": [{"id": c.id, "name": c.name, "code": c.code} for c in college_rows],
+    }
+
+
+# --- New Feature: Exam assigned students with attempt status ---
+@router.get("/exams/{exam_id}/assigned-students")
+def exam_assigned_students(
+    exam_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles("SUPER_ADMIN", "HR_ADMIN", "EXAMINER")),
+):
+    from app.models.examination import (
+        StudentExaminationAssignment,
+        StudentExaminationAttempt,
+        ExaminationResult,
+    )
+    from app.models.recruitment import Student
+    rows = (
+        db.query(StudentExaminationAssignment, Student)
+        .join(Student, StudentExaminationAssignment.student_id == Student.id)
+        .filter(StudentExaminationAssignment.exam_id == exam_id)
+        .order_by(StudentExaminationAssignment.assigned_at.desc())
+        .all()
+    )
+    result = []
+    for assignment, student in rows:
+        attempt = (
+            db.query(StudentExaminationAttempt)
+            .filter(
+                StudentExaminationAttempt.exam_id == exam_id,
+                StudentExaminationAttempt.student_id == student.id,
+            )
+            .order_by(StudentExaminationAttempt.started_at.desc())
+            .first()
+        )
+        exam_result = None
+        if attempt:
+            er = db.query(ExaminationResult).filter(ExaminationResult.attempt_id == attempt.id).first()
+            if er:
+                exam_result = {
+                    "obtained_marks": float(er.obtained_marks),
+                    "total_marks": float(er.total_marks),
+                    "percentage": float(er.percentage),
+                    "pass_fail_status": er.pass_fail_status,
+                }
+        result.append({
+            "student_id": student.id,
+            "student_code": student.student_code,
+            "full_name": student.full_name,
+            "email": student.email,
+            "assignment_status": assignment.status,
+            "attempt_status": attempt.status if attempt else None,
+            "result": exam_result,
+        })
+    return result
+
