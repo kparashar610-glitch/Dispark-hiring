@@ -123,7 +123,7 @@ python -m app.database.bootstrap_admin
 
 The command prompts for the first Super Admin name, email, and password. It creates the application roles and permissions plus that single administrator, and refuses to run when any user already exists or when connected to a database other than `DiasparkHiring`. Use the new Super Admin account in the application to create other staff and user accounts. The password is entered interactively and is not stored in plain text.
 
-If the Super Admin password is forgotten, run `python -m app.database.reset_super_admin_password` from the backend directory. It verifies the target database, prompts for the Super Admin email and a new password, and revokes existing sessions; the password is never printed.
+If the Super Admin password is forgotten, run `python -m app.database.reset_super_admin_password` from the backend directory. It supports the configured MySQL database or the `DiasparkHiring` SQL Server database, prompts for the Super Admin email and a new password, and revokes existing sessions; the password is never printed.
 
 ### Administrator accounts
 

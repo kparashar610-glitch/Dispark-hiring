@@ -2,11 +2,12 @@ import getpass
 import sys
 
 from email_validator import EmailNotValidError, validate_email
-from sqlalchemy import text
+from sqlalchemy import func, select, text, update
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.database.session import engine
+from app.models.auth import Role, User, UserSession
 from app.security.password import hash_password
 
 
@@ -21,53 +22,38 @@ def reset_super_admin_password(
 
     normalized_email = email.strip().lower()
     account = connection.execute(
-        text(
-            """
-            SELECT TOP (1) u.email
-            FROM dbo.users AS u
-            JOIN dbo.roles AS r ON r.id = u.role_id
-            WHERE LOWER(u.email) = :email AND r.name = N'SUPER_ADMIN'
-            """
-        ),
-        {"email": normalized_email},
+        select(User.id)
+        .join(Role, Role.id == User.role_id)
+        .where(
+            func.lower(User.email) == normalized_email,
+            Role.name == "SUPER_ADMIN",
+        )
     ).first()
     if account is None:
         raise ValueError("No Super Admin account matches that email.")
 
+    super_admin_id = account.id
     updated = connection.execute(
-        text(
-            """
-            UPDATE dbo.users
-            SET password_hash = :password_hash,
-                updated_at = SYSUTCDATETIME()
-            OUTPUT inserted.email
-            WHERE LOWER(email) = :email
-              AND role_id = (SELECT id FROM dbo.roles WHERE name = N'SUPER_ADMIN')
-            """
-        ),
-        {
-            "email": normalized_email,
-            "password_hash": hash_password(password),
-        },
-    ).first()
-    if updated is None:
+        update(User)
+        .where(User.id == account.id)
+        .values(
+            password_hash=hash_password(password),
+            updated_at=func.current_timestamp(),
+        )
+    )
+    if updated.rowcount != 1:
         raise RuntimeError("The Super Admin password was not updated.")
 
     connection.execute(
-        text(
-            """
-            UPDATE sessions
-            SET is_active = 0,
-                revoked_at = COALESCE(revoked_at, SYSUTCDATETIME()),
-                updated_at = SYSUTCDATETIME()
-            FROM dbo.user_sessions AS sessions
-            JOIN dbo.users AS users ON users.id = sessions.user_id
-            JOIN dbo.roles AS roles ON roles.id = users.role_id
-            WHERE LOWER(users.email) = :email
-              AND roles.name = N'SUPER_ADMIN'
-            """
-        ),
-        {"email": normalized_email},
+        update(UserSession)
+        .where(UserSession.user_id == super_admin_id)
+        .values(
+            is_active=False,
+            revoked_at=func.coalesce(
+                UserSession.revoked_at, func.current_timestamp()
+            ),
+            updated_at=func.current_timestamp(),
+        )
     )
 
 
@@ -92,10 +78,33 @@ def main() -> int:
 
     try:
         with engine.begin() as connection:
-            database_name = connection.execute(text("SELECT DB_NAME()")).scalar_one()
-            if database_name != "DiasparkHiring":
+            if connection.dialect.name == "mssql":
+                database_name = connection.execute(
+                    text("SELECT DB_NAME()")
+                ).scalar_one()
+                expected_database = "DiasparkHiring"
+            elif connection.dialect.name == "mysql":
+                database_name = connection.execute(
+                    text("SELECT DATABASE()")
+                ).scalar_one()
+                expected_database = engine.url.database
+            else:
                 print(
-                    f"Connected database is {database_name!r}; expected 'DiasparkHiring'.",
+                    f"Unsupported database dialect: {connection.dialect.name}.",
+                    file=sys.stderr,
+                )
+                return 1
+
+            database_matches = (
+                database_name.casefold() == expected_database.casefold()
+                if connection.dialect.name == "mysql"
+                and database_name
+                and expected_database
+                else database_name == expected_database
+            )
+            if not expected_database or not database_matches:
+                print(
+                    "Connected database does not match the configured application database.",
                     file=sys.stderr,
                 )
                 return 1
@@ -108,7 +117,12 @@ def main() -> int:
         print(str(exc), file=sys.stderr)
         return 1
     except SQLAlchemyError as exc:
-        print(f"Database operation failed: {type(exc).__name__}.", file=sys.stderr)
+        print(
+            f"Database operation failed: {type(exc).__name__}. "
+            "Check that the configured database server is running, reachable, "
+            "and has the application schema.",
+            file=sys.stderr,
+        )
         return 1
 
     print("Super Admin password updated; existing sessions were revoked.")
