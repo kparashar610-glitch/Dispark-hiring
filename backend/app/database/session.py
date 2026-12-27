@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
+import os
 import ssl
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 from sqlalchemy import create_engine, DateTime
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 from app.core.config import get_settings
@@ -8,6 +9,19 @@ from app.core.config import get_settings
 settings = get_settings()
 
 database_url = settings.DATABASE_URL.strip()
+
+# Fallback: build MySQL URL from individual DB_* env vars if DATABASE_URL has no scheme
+if "://" not in database_url:
+    db_host = os.getenv("DB_HOST", "").strip()
+    db_port = os.getenv("DB_PORT", "3306").strip() or "3306"
+    db_name = os.getenv("DB_NAME", "").strip()
+    db_user = os.getenv("DB_USER", "").strip()
+    db_password = os.getenv("DB_PASSWORD", "")
+    if db_host and db_name and db_user:
+        encoded_user = quote(db_user, safe="")
+        encoded_password = quote(db_password, safe="")
+        database_url = f"mysql+pymysql://{encoded_user}:{encoded_password}@{db_host}:{db_port}/{db_name}"
+
 connect_args = {}
 engine_options = {}
 
