@@ -1,4 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
+import { API_BASE_URL } from '../services/api';
+
+function buildMonitoringWsUrl(token) {
+  let wsBase;
+  if (API_BASE_URL.startsWith('http')) {
+    const apiUrl = new URL(API_BASE_URL);
+    const wsProtocol = apiUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+    wsBase = `${wsProtocol}//${apiUrl.host}`;
+  } else {
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    wsBase = `${protocol}//${window.location.host}`;
+  }
+  return `${wsBase}/ws/monitoring?token=${encodeURIComponent(token)}`;
+}
 
 export function useMonitoringWebSocket(enabled = true) {
   const [events, setEvents] = useState([]);
@@ -11,8 +25,7 @@ export function useMonitoringWebSocket(enabled = true) {
     const token = localStorage.getItem('diaspark_access_token');
     if (!token) return;
 
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${protocol}//${window.location.host}/ws/monitoring?token=${encodeURIComponent(token)}`;
+    const wsUrl = buildMonitoringWsUrl(token);
 
     let ws;
     try {
