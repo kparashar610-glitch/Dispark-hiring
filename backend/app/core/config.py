@@ -9,10 +9,16 @@ class Settings(BaseSettings):
     APP_ENV: str = "development"
     FIREBASE_PROJECT_ID: str = "login-2c494"
     FIREBASE_VERIFY_SIGNATURE: bool = False  # Set True in production for full crypto verification
-    DATABASE_URL: str = (
-        "mssql+pyodbc://sa:Diaspark%401234@mssql:1433/DiasparkHiring"
-        "?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes"
-    )
+    DATABASE_URL: str = ""
+    DB_DIALECT: str = ""
+    DB_HOST: str = ""
+    DB_PORT: str = ""
+    DB_NAME: str = ""
+    DB_USER: str = ""
+    DB_PASSWORD: str = ""
+    DB_DRIVER: str = "ODBC Driver 18 for SQL Server"
+    DB_ENCRYPT: str = "yes"
+    DB_TRUST_SERVER_CERT: str = "yes"
     DB_POOL_SIZE: int = Field(default=5, ge=1)
     DB_MAX_OVERFLOW: int = Field(default=10, ge=0)
     DB_POOL_TIMEOUT: int = Field(default=30, ge=1)

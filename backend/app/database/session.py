@@ -1,32 +1,85 @@
 from datetime import datetime, timezone
-import os
 import ssl
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 from sqlalchemy import create_engine, DateTime
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 from app.core.config import get_settings
 
-settings = get_settings()
+DEFAULT_LOCAL_MSSQL_URL = (
+    "mssql+pyodbc://sa:Diaspark%401234@mssql:1433/DiasparkHiring"
+    "?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes"
+)
 
-database_url = settings.DATABASE_URL.strip()
 
-# Fallback: build MySQL URL from individual DB_* env vars if DATABASE_URL has no scheme
-if "://" not in database_url:
-    db_host = os.getenv("DB_HOST", "").strip()
-    db_port = os.getenv("DB_PORT", "3306").strip() or "3306"
-    db_name = os.getenv("DB_NAME", "").strip()
-    db_user = os.getenv("DB_USER", "").strip()
-    db_password = os.getenv("DB_PASSWORD", "")
+def _normalize_mssql_url(url: str, *, driver: str, encrypt: str, trust_cert: str) -> str:
+    if url.startswith("mssql://"):
+        url = "mssql+pyodbc://" + url[len("mssql://") :]
+    parts = urlsplit(url)
+    query_items = parse_qsl(parts.query, keep_blank_values=True)
+    existing_keys = {key.lower() for key, _ in query_items}
+    if "driver" not in existing_keys and driver:
+        query_items.append(("driver", driver))
+    if "encrypt" not in existing_keys and encrypt:
+        query_items.append(("Encrypt", encrypt))
+    if "trustservercertificate" not in existing_keys and trust_cert:
+        query_items.append(("TrustServerCertificate", trust_cert))
+    return urlunsplit(
+        (parts.scheme, parts.netloc, parts.path, urlencode(query_items), parts.fragment)
+    )
+
+
+def _build_database_url(settings) -> str:
+    raw_url = settings.DATABASE_URL.strip()
+    if "://" in raw_url:
+        if raw_url.startswith("mysql://"):
+            return "mysql+pymysql://" + raw_url[len("mysql://") :]
+        if raw_url.startswith(("mssql://", "mssql+pyodbc://")):
+            return _normalize_mssql_url(
+                raw_url,
+                driver=settings.DB_DRIVER.strip(),
+                encrypt=settings.DB_ENCRYPT.strip(),
+                trust_cert=settings.DB_TRUST_SERVER_CERT.strip(),
+            )
+        return raw_url
+
+    db_host = settings.DB_HOST.strip()
+    db_name = settings.DB_NAME.strip()
+    db_user = settings.DB_USER.strip()
+    db_password = settings.DB_PASSWORD
     if db_host and db_name and db_user:
         encoded_user = quote(db_user, safe="")
         encoded_password = quote(db_password, safe="")
-        database_url = f"mysql+pymysql://{encoded_user}:{encoded_password}@{db_host}:{db_port}/{db_name}"
+        encoded_db = quote(db_name, safe="")
+        db_port = settings.DB_PORT.strip()
+        dialect = settings.DB_DIALECT.strip().lower()
+        if not dialect:
+            if db_port == "1433" or db_host.lower().endswith(".databaseasp.net"):
+                dialect = "mssql"
+            else:
+                dialect = "mysql"
+
+        if dialect in {"mssql", "sqlserver", "pyodbc"}:
+            port = db_port or "1433"
+            url = f"mssql+pyodbc://{encoded_user}:{encoded_password}@{db_host}:{port}/{encoded_db}"
+            return _normalize_mssql_url(
+                url,
+                driver=settings.DB_DRIVER.strip(),
+                encrypt=settings.DB_ENCRYPT.strip(),
+                trust_cert=settings.DB_TRUST_SERVER_CERT.strip(),
+            )
+
+        port = db_port or "3306"
+        return f"mysql+pymysql://{encoded_user}:{encoded_password}@{db_host}:{port}/{encoded_db}"
+
+    return raw_url or DEFAULT_LOCAL_MSSQL_URL
+
+
+settings = get_settings()
+
+database_url = _build_database_url(settings)
 
 connect_args = {}
 engine_options = {}
-
-if database_url.startswith("mysql://"):
-    database_url = "mysql+pymysql://" + database_url[len("mysql://") :]
 
 if database_url.startswith("sqlite"):
     connect_args = {"check_same_thread": False}
