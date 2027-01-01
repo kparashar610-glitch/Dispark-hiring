@@ -2178,40 +2178,6 @@ export default function AdminDashboard() {
         </div>
       )}
 
-      {/* 6 Premium KPI Cards */}
-      {pinnedMetricLabels.length > 0 && (
-        <section aria-label="Pinned recruitment metrics" className="rounded-2xl border border-amber-200 bg-amber-50/60 p-4">
-          <p className="mb-2 text-xs font-bold uppercase tracking-wider text-amber-900">Pinned metrics</p>
-          <div className="flex flex-wrap gap-2">
-            {metrics.filter((metric) => pinnedMetricLabels.includes(metric.label)).map((metric) => (
-              <span key={metric.label} className="rounded-lg bg-white px-3 py-2 text-xs font-semibold text-slate-700 ring-1 ring-amber-200">
-                {metric.label}: <strong className="text-slate-950">{metric.value}</strong>
-              </span>
-            ))}
-          </div>
-        </section>
-      )}
-      <section aria-label="Recruitment metrics" className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
-        {metrics.map((metric) => (
-          <MetricCard
-            key={metric.label}
-            {...metric}
-            pinned={pinnedMetricLabels.includes(metric.label)}
-            onTogglePin={() => togglePinnedMetric(metric.label)}
-          />
-        ))}
-      </section>
-
-      {/* Row 1: Activity Velocity + Exam Assignment Status Donut */}
-      <section className="grid gap-5 xl:grid-cols-12">
-        <div className="xl:col-span-8">
-          <AnalyticsPanel trend={trend} />
-        </div>
-        <div className="xl:col-span-4">
-          <ExamStatusPanel kpis={kpis} passRate={passRate} evaluatedCount={evaluatedCount} />
-        </div>
-      </section>
-
       {/* Row 2: Feature #2 Hiring Funnel + Feature #3 Score/Branch/Drive/College Tabs */}
       <section className="grid gap-5 lg:grid-cols-12">
         <div className="lg:col-span-6">
