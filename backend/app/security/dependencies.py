@@ -2,7 +2,7 @@ import uuid
 from typing import Callable
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from app.database.session import get_db, utc_now
 from app.models.auth import Permission, RolePermission, User, UserSession
 from app.models.examination import ExamExaminerAssignment
@@ -38,24 +38,31 @@ def get_current_user(
             detail="Invalid authentication payload",
         ) from exc
 
-    user = db.query(User).filter(User.id == user_id).first()
-    if not user or not user.is_active or user.account_status != "ACTIVE":
+    row = (
+        db.query(User, UserSession.id)
+        .options(joinedload(User.role))
+        .outerjoin(
+            UserSession,
+            (UserSession.user_id == User.id)
+            & (UserSession.session_jti == session_jti)
+            & (UserSession.is_active == True)
+            & (UserSession.expires_at > utc_now()),
+        )
+        .filter(User.id == user_id)
+        .first()
+    )
+    if not row:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User account inactive or not found",
         )
-
-    active_session = (
-        db.query(UserSession)
-        .filter(
-            UserSession.user_id == user.id,
-            UserSession.session_jti == session_jti,
-            UserSession.is_active == True,
-            UserSession.expires_at > utc_now(),
+    user, active_session_id = row
+    if not user.is_active or user.account_status != "ACTIVE":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User account inactive or not found",
         )
-        .first()
-    )
-    if not active_session:
+    if not active_session_id:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Session expired or logged in elsewhere",

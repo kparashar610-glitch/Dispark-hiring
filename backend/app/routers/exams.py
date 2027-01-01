@@ -74,13 +74,38 @@ def list_exams(
             return []
         q = q.filter(Examination.id.in_(assigned_ids))
     exams = q.order_by(Examination.created_at.desc()).all()
+    if not exams:
+        return []
+    exam_ids = [exam.id for exam in exams]
+    answer_key_counts = dict(
+        db.query(ExamPaperAnswerKey.exam_id, func.count(ExamPaperAnswerKey.id))
+        .filter(ExamPaperAnswerKey.exam_id.in_(exam_ids))
+        .group_by(ExamPaperAnswerKey.exam_id)
+        .all()
+    )
+    paper_version_counts = dict(
+        db.query(ExamPaperVersion.exam_id, func.count(ExamPaperVersion.id))
+        .filter(ExamPaperVersion.exam_id.in_(exam_ids))
+        .group_by(ExamPaperVersion.exam_id)
+        .all()
+    )
+    rules_by_exam: dict[int, list[dict]] = {}
+    for rule in (
+        db.query(ExaminationQuestionRule)
+        .filter(ExaminationQuestionRule.exam_id.in_(exam_ids))
+        .all()
+    ):
+        rules_by_exam.setdefault(rule.exam_id, []).append(
+            {
+                "category_id": rule.category_id,
+                "difficulty": rule.difficulty,
+                "question_count": rule.question_count,
+            }
+        )
+
     result = []
     for exam in exams:
-        answer_key_count = (
-            db.query(func.count(ExamPaperAnswerKey.id))
-            .filter(ExamPaperAnswerKey.exam_id == exam.id)
-            .scalar()
-        )
+        answer_key_count = answer_key_counts.get(exam.id, 0)
         result.append({
             "id": exam.id,
             "drive_id": exam.drive_id,
@@ -94,22 +119,9 @@ def list_exams(
             "passing_marks": float(exam.passing_marks),
             "start_window": exam.start_window.isoformat(),
             "end_window": exam.end_window.isoformat(),
-            "question_rules": [
-                {
-                    "category_id": rule.category_id,
-                    "difficulty": rule.difficulty,
-                    "question_count": rule.question_count,
-                }
-                for rule in db.query(ExaminationQuestionRule)
-                .filter(ExaminationQuestionRule.exam_id == exam.id)
-                .all()
-            ],
+            "question_rules": rules_by_exam.get(exam.id, []),
             "paper_file_name": exam.paper_file_name,
-            "paper_version_count": (
-                db.query(func.count(ExamPaperVersion.id))
-                .filter(ExamPaperVersion.exam_id == exam.id)
-                .scalar()
-            ),
+            "paper_version_count": paper_version_counts.get(exam.id, 0),
             "paper_answer_key_count": answer_key_count,
             "paper_exam_ready": bool(
                 exam.paper_file_path

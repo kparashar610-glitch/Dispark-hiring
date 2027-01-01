@@ -48,35 +48,86 @@ def analytics_dashboard(
     role_name = current_user.role.name if current_user.role else None
     assigned_exam_ids = get_assigned_exam_ids(db, current_user) if role_name == "EXAMINER" else None
 
-    total_students = db.query(Student).count()
-    total_colleges = db.query(College).filter(College.is_active == True).count()
-    active_drives = db.query(CampusDrive).filter(CampusDrive.is_active == True).count()
-    total_exams = (
-        len(assigned_exam_ids)
-        if assigned_exam_ids is not None
-        else db.query(Examination).count()
-    )
-
-    ongoing_q = db.query(StudentExaminationAttempt).filter(StudentExaminationAttempt.status == "IN_PROGRESS")
-    submitted_q = db.query(StudentExaminationAssignment).filter(
-        StudentExaminationAssignment.status.in_(
-            ["SUBMITTED", "AUTO_SUBMITTED", "UNDER_REVIEW", "DISQUALIFIED", "EXPIRED"]
+    branch_rows = (
+        db.query(
+            Student.branch,
+            func.count(Student.id),
+            func.sum(Student.cgpa),
+            func.count(Student.cgpa),
         )
+        .group_by(Student.branch)
+        .all()
     )
-    pending_q = db.query(StudentExaminationAssignment).filter(StudentExaminationAssignment.status == "ASSIGNED")
+    total_students = sum(int(cnt or 0) for _, cnt, _, _ in branch_rows)
+    total_colleges = db.query(func.count(College.id)).filter(College.is_active == True).scalar() or 0
+    drive_rows = db.query(CampusDrive).all()
+    active_drives = sum(1 for d in drive_rows if d.is_active)
+
+    submitted_statuses = {
+        "SUBMITTED",
+        "AUTO_SUBMITTED",
+        "UNDER_REVIEW",
+        "DISQUALIFIED",
+        "EXPIRED",
+    }
+    assignment_stats_q = db.query(
+        StudentExaminationAssignment.exam_id,
+        StudentExaminationAssignment.status,
+        func.count(StudentExaminationAssignment.id),
+    )
+    ongoing_stats_q = db.query(
+        StudentExaminationAttempt.exam_id,
+        func.count(StudentExaminationAttempt.id),
+    ).filter(StudentExaminationAttempt.status == "IN_PROGRESS")
     if assigned_exam_ids is not None:
         if assigned_exam_ids:
-            ongoing_q = ongoing_q.filter(StudentExaminationAttempt.exam_id.in_(assigned_exam_ids))
-            submitted_q = submitted_q.filter(StudentExaminationAssignment.exam_id.in_(assigned_exam_ids))
-            pending_q = pending_q.filter(StudentExaminationAssignment.exam_id.in_(assigned_exam_ids))
+            assignment_stats_q = assignment_stats_q.filter(
+                StudentExaminationAssignment.exam_id.in_(assigned_exam_ids)
+            )
+            ongoing_stats_q = ongoing_stats_q.filter(
+                StudentExaminationAttempt.exam_id.in_(assigned_exam_ids)
+            )
         else:
-            ongoing_q = ongoing_q.filter(False)
-            submitted_q = submitted_q.filter(False)
-            pending_q = pending_q.filter(False)
+            assignment_stats_q = assignment_stats_q.filter(False)
+            ongoing_stats_q = ongoing_stats_q.filter(False)
 
-    ongoing_exams = ongoing_q.count()
-    submitted_exams = submitted_q.count()
-    pending_exams = pending_q.count()
+    assignment_stats = assignment_stats_q.group_by(
+        StudentExaminationAssignment.exam_id,
+        StudentExaminationAssignment.status,
+    ).all()
+    exam_assigned_counts: dict[int, int] = {}
+    exam_submitted_counts: dict[int, int] = {}
+    submitted_exams = 0
+    pending_exams = 0
+    for ex_id, status_val, cnt in assignment_stats:
+        cnt_int = int(cnt or 0)
+        exam_assigned_counts[ex_id] = exam_assigned_counts.get(ex_id, 0) + cnt_int
+        if status_val in submitted_statuses:
+            submitted_exams += cnt_int
+            exam_submitted_counts[ex_id] = exam_submitted_counts.get(ex_id, 0) + cnt_int
+        elif status_val == "ASSIGNED":
+            pending_exams += cnt_int
+
+    ongoing_by_exam = {
+        ex_id: int(cnt or 0)
+        for ex_id, cnt in ongoing_stats_q.group_by(StudentExaminationAttempt.exam_id).all()
+    }
+    ongoing_exams = sum(ongoing_by_exam.values())
+
+    now_utc = utc_now()
+    exams_scope_q = db.query(Examination)
+    if assigned_exam_ids is not None:
+        exams_scope_q = (
+            exams_scope_q.filter(Examination.id.in_(assigned_exam_ids))
+            if assigned_exam_ids
+            else exams_scope_q.filter(False)
+        )
+    scoped_exams = exams_scope_q.order_by(Examination.created_at.desc()).all()
+    total_exams = len(scoped_exams)
+    published_examinations = sum(1 for e in scoped_exams if e.is_published)
+    upcoming_examinations = sum(
+        1 for e in scoped_exams if e.is_published and e.end_window and e.end_window >= now_utc
+    )
 
     res_q = (
         db.query(ExaminationResult, StudentExaminationAttempt, Student, College, Examination, CampusDrive)
@@ -200,20 +251,6 @@ def analytics_dashboard(
         )
     flagged_violations = violations_q.count()
 
-    now_utc = utc_now()
-    exams_scope_q = db.query(Examination)
-    if assigned_exam_ids is not None:
-        exams_scope_q = (
-            exams_scope_q.filter(Examination.id.in_(assigned_exam_ids))
-            if assigned_exam_ids
-            else exams_scope_q.filter(False)
-        )
-    scoped_exams = exams_scope_q.order_by(Examination.created_at.desc()).all()
-    published_examinations = sum(1 for e in scoped_exams if e.is_published)
-    upcoming_examinations = sum(
-        1 for e in scoped_exams if e.is_published and e.end_window and e.end_window >= now_utc
-    )
-
     # Chart 1: College-wise average percentage
     col_stats = {}
     for res, _, _, col, _, _ in eval_rows:
@@ -230,19 +267,28 @@ def analytics_dashboard(
     ]
 
     # Chart 3: Drive-wise participation & avg marks
-    drive_rows = db.query(CampusDrive).all()
-    drive_participation = []
-    for drv in drive_rows:
-        stu_count = db.query(StudentDriveRegistration).filter(StudentDriveRegistration.drive_id == drv.id).count()
-        marks = [float(r.obtained_marks) for r, _, _, _, _, d in eval_rows if d.id == drv.id]
-        drive_participation.append(
-            {
-                "drive": drv.drive_code,
-                "title": drv.title,
-                "students": stu_count,
-                "avg_marks": round(sum(marks) / len(marks), 2) if marks else 0,
-            }
+    drive_reg_counts = dict(
+        db.query(
+            StudentDriveRegistration.drive_id,
+            func.count(StudentDriveRegistration.id),
         )
+        .group_by(StudentDriveRegistration.drive_id)
+        .all()
+    )
+    marks_by_drive: dict[int, list[float]] = {}
+    for r, _, _, _, _, d in eval_rows:
+        marks_by_drive.setdefault(d.id, []).append(float(r.obtained_marks))
+    drive_participation = [
+        {
+            "drive": drv.drive_code,
+            "title": drv.title,
+            "students": int(drive_reg_counts.get(drv.id, 0)),
+            "avg_marks": round(sum(marks_by_drive[drv.id]) / len(marks_by_drive[drv.id]), 2)
+            if marks_by_drive.get(drv.id)
+            else 0,
+        }
+        for drv in drive_rows
+    ]
 
     # Chart 4: Interview decisions
     dec_counts = (
@@ -281,13 +327,13 @@ def analytics_dashboard(
 
     # Chart 7: Branch breakdown (candidates & average CGPA)
     branch_map: dict[str, dict] = {}
-    for branch_name, cgpa_val in db.query(Student.branch, Student.cgpa).all():
+    for branch_name, stu_cnt, cgpa_sum, cgpa_cnt in branch_rows:
         key = (branch_name or "Other").strip() or "Other"
         entry = branch_map.setdefault(key, {"students": 0, "cgpa_sum": 0.0, "cgpa_cnt": 0})
-        entry["students"] += 1
-        if cgpa_val is not None:
-            entry["cgpa_sum"] += float(cgpa_val)
-            entry["cgpa_cnt"] += 1
+        entry["students"] += int(stu_cnt or 0)
+        if cgpa_sum is not None and cgpa_cnt:
+            entry["cgpa_sum"] += float(cgpa_sum)
+            entry["cgpa_cnt"] += int(cgpa_cnt)
     branch_breakdown = sorted(
         [
             {
@@ -324,32 +370,13 @@ def analytics_dashboard(
     ]
 
     # Feature: Exam health summary
+    eval_by_exam: dict[int, list] = {}
+    for r, _, _, _, e_obj, _ in eval_rows:
+        eval_by_exam.setdefault(e_obj.id, []).append(r)
+
     exam_health = []
     for ex in scoped_exams[:6]:
-        ex_assigned = (
-            db.query(StudentExaminationAssignment)
-            .filter(StudentExaminationAssignment.exam_id == ex.id)
-            .count()
-        )
-        ex_submitted = (
-            db.query(StudentExaminationAssignment)
-            .filter(
-                StudentExaminationAssignment.exam_id == ex.id,
-                StudentExaminationAssignment.status.in_(
-                    ["SUBMITTED", "AUTO_SUBMITTED", "UNDER_REVIEW", "DISQUALIFIED", "EXPIRED"]
-                ),
-            )
-            .count()
-        )
-        ex_ongoing = (
-            db.query(StudentExaminationAttempt)
-            .filter(
-                StudentExaminationAttempt.exam_id == ex.id,
-                StudentExaminationAttempt.status == "IN_PROGRESS",
-            )
-            .count()
-        )
-        ex_eval = [r for r, _, _, _, e_obj, _ in eval_rows if e_obj.id == ex.id]
+        ex_eval = eval_by_exam.get(ex.id, [])
         ex_avg = (
             round(sum(_dashboard_percentage(r.percentage) for r in ex_eval) / len(ex_eval), 1)
             if ex_eval
@@ -368,9 +395,9 @@ def analytics_dashboard(
                 "status": ex.status,
                 "is_published": ex.is_published,
                 "duration_minutes": ex.duration_minutes,
-                "assigned": ex_assigned,
-                "submitted": ex_submitted,
-                "ongoing": ex_ongoing,
+                "assigned": exam_assigned_counts.get(ex.id, 0),
+                "submitted": exam_submitted_counts.get(ex.id, 0),
+                "ongoing": ongoing_by_exam.get(ex.id, 0),
                 "avg_percentage": ex_avg,
                 "pass_rate": ex_pass,
             }
@@ -424,6 +451,19 @@ def list_employees(
         .order_by(User.created_at.desc())
         .all()
     )
+    examiner_ids = [u.id for u, r in rows if r.name == "EXAMINER"]
+    assigned_exams_by_user: dict[int, list[dict]] = {}
+    if examiner_ids:
+        ex_rows = (
+            db.query(ExamExaminerAssignment.user_id, Examination)
+            .join(Examination, ExamExaminerAssignment.exam_id == Examination.id)
+            .filter(ExamExaminerAssignment.user_id.in_(examiner_ids))
+            .all()
+        )
+        for uid, ex in ex_rows:
+            assigned_exams_by_user.setdefault(uid, []).append(
+                {"exam_id": ex.id, "exam_code": ex.exam_code, "title": ex.title}
+            )
     return [
         {
             "id": u.id,
@@ -434,6 +474,8 @@ def list_employees(
             "role": r.name,
             "account_status": u.account_status,
             "is_active": u.is_active,
+            "last_login_at": u.last_login_at.isoformat() if u.last_login_at else None,
+            "assigned_exams": assigned_exams_by_user.get(u.id, []),
         }
         for u, r in rows
     ]
@@ -683,20 +725,40 @@ def exam_assigned_students(
         .order_by(StudentExaminationAssignment.assigned_at.desc())
         .all()
     )
+    if not rows:
+        return []
+    student_ids = [student.id for _, student in rows]
+    latest_attempt_by_student: dict[int, StudentExaminationAttempt] = {}
+    for att in (
+        db.query(StudentExaminationAttempt)
+        .filter(
+            StudentExaminationAttempt.exam_id == exam_id,
+            StudentExaminationAttempt.student_id.in_(student_ids),
+        )
+        .order_by(StudentExaminationAttempt.started_at.desc())
+        .all()
+    ):
+        if att.student_id not in latest_attempt_by_student:
+            latest_attempt_by_student[att.student_id] = att
+
+    attempt_ids = [att.id for att in latest_attempt_by_student.values()]
+    results_by_attempt = (
+        {
+            er.attempt_id: er
+            for er in db.query(ExaminationResult)
+            .filter(ExaminationResult.attempt_id.in_(attempt_ids))
+            .all()
+        }
+        if attempt_ids
+        else {}
+    )
+
     result = []
     for assignment, student in rows:
-        attempt = (
-            db.query(StudentExaminationAttempt)
-            .filter(
-                StudentExaminationAttempt.exam_id == exam_id,
-                StudentExaminationAttempt.student_id == student.id,
-            )
-            .order_by(StudentExaminationAttempt.started_at.desc())
-            .first()
-        )
+        attempt = latest_attempt_by_student.get(student.id)
         exam_result = None
         if attempt:
-            er = db.query(ExaminationResult).filter(ExaminationResult.attempt_id == attempt.id).first()
+            er = results_by_attempt.get(attempt.id)
             if er:
                 exam_result = {
                     "obtained_marks": float(er.obtained_marks),

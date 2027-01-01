@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { Suspense, lazy, useEffect, useRef } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { Spinner } from '../components/UI';
@@ -6,35 +6,36 @@ import { getHomeRouteForRole } from '../utils/formatters';
 import { createExamEventId, studentExamApi } from '../services/endpoints';
 
 import LoginPage from '../pages/LoginPage';
-import StudentRegistrationPage from '../pages/StudentRegistrationPage';
 import UnauthorizedPage from '../pages/UnauthorizedPage';
 import NotFoundPage from '../pages/NotFoundPage';
 
-import AdminLayout from '../layouts/AdminLayout';
-import StudentLayout from '../layouts/StudentLayout';
-import ExamFocusLayout from '../layouts/ExamFocusLayout';
-import InterviewerLayout from '../layouts/InterviewerLayout';
+const StudentRegistrationPage = lazy(() => import('../pages/StudentRegistrationPage'));
 
-import AdminDashboard from '../admin/AdminDashboard';
-import CollegesPage from '../admin/CollegesPage';
-import StudentsPage from '../admin/StudentsPage';
-import CampusDrivesPage from '../admin/CampusDrivesPage';
-import ExaminationsPage from '../admin/ExaminationsPage';
-import LiveMonitoringPage from '../admin/LiveMonitoringPage';
-import ResultsPage from '../admin/ResultsPage';
-import ExcelReportsPage from '../admin/ExcelReportsPage';
-import InterviewManagementPage from '../admin/InterviewManagementPage';
-import SecuritySettingsPage from '../admin/SecuritySettingsPage';
-import EmployeesPage from '../admin/EmployeesPage';
-import AuditLogsPage from '../admin/AuditLogsPage';
+const AdminLayout = lazy(() => import('../layouts/AdminLayout'));
+const StudentLayout = lazy(() => import('../layouts/StudentLayout'));
+const ExamFocusLayout = lazy(() => import('../layouts/ExamFocusLayout'));
+const InterviewerLayout = lazy(() => import('../layouts/InterviewerLayout'));
 
-import MyExamsPage from '../student/MyExamsPage';
-import ExamRunnerPage from '../student/ExamRunnerPage';
+const AdminDashboard = lazy(() => import('../admin/AdminDashboard'));
+const CollegesPage = lazy(() => import('../admin/CollegesPage'));
+const StudentsPage = lazy(() => import('../admin/StudentsPage'));
+const CampusDrivesPage = lazy(() => import('../admin/CampusDrivesPage'));
+const ExaminationsPage = lazy(() => import('../admin/ExaminationsPage'));
+const LiveMonitoringPage = lazy(() => import('../admin/LiveMonitoringPage'));
+const ResultsPage = lazy(() => import('../admin/ResultsPage'));
+const ExcelReportsPage = lazy(() => import('../admin/ExcelReportsPage'));
+const InterviewManagementPage = lazy(() => import('../admin/InterviewManagementPage'));
+const SecuritySettingsPage = lazy(() => import('../admin/SecuritySettingsPage'));
+const EmployeesPage = lazy(() => import('../admin/EmployeesPage'));
+const AuditLogsPage = lazy(() => import('../admin/AuditLogsPage'));
 
-import InterviewerDashboard from '../interviewer/InterviewerDashboard';
-import AssignedInterviewsPage from '../interviewer/AssignedInterviewsPage';
-import EvaluationFormPage from '../interviewer/EvaluationFormPage';
-import SubmittedFeedbackPage from '../interviewer/SubmittedFeedbackPage';
+const MyExamsPage = lazy(() => import('../student/MyExamsPage'));
+const ExamRunnerPage = lazy(() => import('../student/ExamRunnerPage'));
+
+const InterviewerDashboard = lazy(() => import('../interviewer/InterviewerDashboard'));
+const AssignedInterviewsPage = lazy(() => import('../interviewer/AssignedInterviewsPage'));
+const EvaluationFormPage = lazy(() => import('../interviewer/EvaluationFormPage'));
+const SubmittedFeedbackPage = lazy(() => import('../interviewer/SubmittedFeedbackPage'));
 
 function ProtectedRoute({ allowedRoles, children }) {
   const { user, loading } = useAuth();
@@ -106,6 +107,7 @@ export default function AppRouter() {
   return (
     <BrowserRouter>
       <ActiveExamNavigationGuard />
+      <Suspense fallback={<Spinner label="Loading page..." />}>
       <Routes>
         <Route path="/" element={<RootRedirect />} />
         <Route path="/login" element={<LoginPage />} />
@@ -237,6 +239,7 @@ export default function AppRouter() {
 
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
+      </Suspense>
     </BrowserRouter>
   );
 }

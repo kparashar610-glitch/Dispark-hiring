@@ -74,8 +74,21 @@ export default function EmployeesPage() {
     setPageError('');
     Promise.all([adminSystemApi.employees(), examsApi.list()])
       .then(([empRes, examRes]) => {
-        setEmployees(empRes.data || []);
+        const list = empRes.data || [];
+        setEmployees(list);
         setExams(examRes.data || []);
+        // Seed details directly from list payload to avoid N+1 per-examiner fetches
+        const seeded = {};
+        for (const emp of list) {
+          if (emp.role === 'EXAMINER' || emp.last_login_at !== undefined) {
+            seeded[emp.id] = {
+              ...emp,
+              last_login_at: emp.last_login_at ?? null,
+              assigned_exams: emp.assigned_exams ?? [],
+            };
+          }
+        }
+        setEmployeeDetails((prev) => ({ ...prev, ...seeded }));
       })
       .catch((err) => setPageError(err.response?.data?.detail || 'Could not load employee and examination data.'))
       .finally(() => setLoading(false));
@@ -83,9 +96,9 @@ export default function EmployeesPage() {
 
   useEffect(() => { load(); }, []);
 
-  // Feature 3+4: load detail for examiners (last_login + exam scope)
+  // Load full detail on demand (e.g. when expanding a row not yet hydrated)
   const loadDetail = async (emp) => {
-    if (employeeDetails[emp.id]) return;
+    if (employeeDetails[emp.id]?.mobile !== undefined) return;
     try {
       const res = await adminSystemApi.getEmployee(emp.id);
       setEmployeeDetails((prev) => ({ ...prev, [emp.id]: res.data }));
@@ -97,11 +110,6 @@ export default function EmployeesPage() {
       }));
     }
   };
-
-  useEffect(() => {
-    employees.forEach((emp) => { if (emp.role === 'EXAMINER') loadDetail(emp); });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [employees]);
 
   const departments = useMemo(
     () => [...new Set(employees.map((employee) => employee.department).filter(Boolean))].sort(),

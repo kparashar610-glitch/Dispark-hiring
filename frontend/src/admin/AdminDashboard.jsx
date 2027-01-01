@@ -1148,13 +1148,27 @@ function RecentActivityPanel({ logs, error }) {
 export default function AdminDashboard() {
   const { user } = useAuth();
   const initialUrlFilters = useMemo(dashboardFilterFromUrl, []);
-  const [data, setData] = useState(null);
+  const analyticsCacheKey = `diaspark.dashboard.cache.${user?.id || 'anon'}.${initialUrlFilters.driveId || 'all'}.${initialUrlFilters.startDate || ''}.${initialUrlFilters.endDate || ''}`;
+  const [data, setData] = useState(() => {
+    try {
+      const cached = sessionStorage.getItem(analyticsCacheKey);
+      return cached ? JSON.parse(cached) : null;
+    } catch {
+      return null;
+    }
+  });
   const [drives, setDrives] = useState([]);
   const [logs, setLogs] = useState([]);
   const [driveId, setDriveId] = useState(initialUrlFilters.driveId);
   const [startDate, setStartDate] = useState(initialUrlFilters.startDate);
   const [endDate, setEndDate] = useState(initialUrlFilters.endDate);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => {
+    try {
+      return !sessionStorage.getItem(analyticsCacheKey);
+    } catch {
+      return true;
+    }
+  });
   const [refreshing, setRefreshing] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [lastUpdated, setLastUpdated] = useState(null);
@@ -1181,7 +1195,14 @@ export default function AdminDashboard() {
   const isSuperAdmin = user?.role === 'SUPER_ADMIN';
 
   const loadAnalytics = useCallback(async (isRefresh = false) => {
-    if (isRefresh) setRefreshing(true);
+    const cacheKey = `diaspark.dashboard.cache.${user?.id || 'anon'}.${driveId || 'all'}.${startDate || ''}.${endDate || ''}`;
+    let hasCached = false;
+    try {
+      hasCached = Boolean(sessionStorage.getItem(cacheKey));
+    } catch {
+      hasCached = false;
+    }
+    if (isRefresh || hasCached) setRefreshing(true);
     else setLoading(true);
     setAnalyticsError('');
 
@@ -1200,13 +1221,18 @@ export default function AdminDashboard() {
       });
       setData(response.data);
       setLastUpdated(new Date());
+      try {
+        sessionStorage.setItem(cacheKey, JSON.stringify(response.data));
+      } catch {
+        // Ignore storage quota errors
+      }
     } catch (error) {
       setAnalyticsError(error.response?.data?.detail || 'Dashboard analytics could not be loaded. Please try again.');
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [driveId, endDate, startDate]);
+  }, [driveId, endDate, startDate, user?.id]);
 
   useEffect(() => {
     void loadAnalytics();

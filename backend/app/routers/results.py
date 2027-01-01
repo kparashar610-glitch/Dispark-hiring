@@ -288,15 +288,35 @@ def get_question_wise_answers(
         a.attempt_question_id: a
         for a in db.query(StudentAnswer).filter(StudentAnswer.attempt_id == att.id).all()
     }
+    question_ids = [aq.question_id for aq in aqs]
+    questions_by_id = {}
+    options_by_question: dict[int, list[QuestionOption]] = {}
+    options_by_id: dict[int, QuestionOption] = {}
+    categories_by_id: dict[int, str] = {}
+    if question_ids:
+        questions = db.query(Question).filter(Question.id.in_(question_ids)).all()
+        questions_by_id = {q.id: q for q in questions}
+        category_ids = {q.category_id for q in questions if q.category_id is not None}
+        if category_ids:
+            categories_by_id = dict(
+                db.query(ExaminationCategory.id, ExaminationCategory.name)
+                .filter(ExaminationCategory.id.in_(category_ids))
+                .all()
+            )
+        for opt in db.query(QuestionOption).filter(QuestionOption.question_id.in_(question_ids)).all():
+            options_by_question.setdefault(opt.question_id, []).append(opt)
+            options_by_id[opt.id] = opt
 
     q_list = []
     for aq in aqs:
-        q = db.query(Question).filter(Question.id == aq.question_id).first()
-        cat = db.query(ExaminationCategory).filter(ExaminationCategory.id == q.category_id).first()
-        correct_opt = next((o for o in q.options if o.is_correct), None)
+        q = questions_by_id.get(aq.question_id)
+        if not q:
+            continue
+        q_options = options_by_question.get(q.id, [])
+        correct_opt = next((o for o in q_options if o.is_correct), None)
         ans = ans_map.get(aq.id)
         selected_opt = (
-            db.query(QuestionOption).filter(QuestionOption.id == ans.selected_option_id).first()
+            options_by_id.get(ans.selected_option_id)
             if ans and ans.selected_option_id
             else None
         )
@@ -306,7 +326,7 @@ def get_question_wise_answers(
         q_list.append(
             {
                 "attempt_question_id": aq.id,
-                "category_name": cat.name if cat else "",
+                "category_name": categories_by_id.get(q.category_id, ""),
                 "question_text": q.question_text,
                 "selected_option_text": selected_opt.option_text if selected_opt else None,
                 "correct_option_text": correct_opt.option_text if correct_opt else "",

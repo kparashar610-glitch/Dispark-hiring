@@ -48,10 +48,10 @@ export default function LiveMonitoringPage() {
   }, []);
 
   useEffect(() => {
-    if (!pollInterval) return undefined;
+    if (!pollInterval || connected) return undefined;
     const timer = setInterval(load, pollInterval);
     return () => clearInterval(timer);
-  }, [pollInterval]);
+  }, [pollInterval, connected]);
 
   const handleForceSubmit = async (attemptId) => {
     if (!window.confirm('Force submit and evaluate this student attempt now?')) return;

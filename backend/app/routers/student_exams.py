@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import FileResponse
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 from app.database.session import get_db, utc_now
@@ -538,13 +539,79 @@ def get_my_exams(
         .first()
         is not None
     )
+    exam_ids = [exam.id for _, exam in rows]
+    assignment_ids = [assignment.id for assignment, _ in rows]
+
+    paper_key_counts = (
+        dict(
+            db.query(ExamPaperAnswerKey.exam_id, func.count(ExamPaperAnswerKey.id))
+            .filter(ExamPaperAnswerKey.exam_id.in_(exam_ids))
+            .group_by(ExamPaperAnswerKey.exam_id)
+            .all()
+        )
+        if exam_ids
+        else {}
+    )
+    latest_attempts_by_assignment: dict[int, StudentExaminationAttempt] = {}
+    if assignment_ids:
+        for att in (
+            db.query(StudentExaminationAttempt)
+            .filter(StudentExaminationAttempt.assignment_id.in_(assignment_ids))
+            .order_by(StudentExaminationAttempt.attempt_number.desc())
+            .all()
+        ):
+            if att.assignment_id not in latest_attempts_by_assignment:
+                latest_attempts_by_assignment[att.assignment_id] = att
+
+    active_restrictions_by_exam: dict[int, CandidateExamRestriction] = {}
+    latest_restrictions_by_exam: dict[int, CandidateExamRestriction] = {}
+    if exam_ids:
+        for rest in (
+            db.query(CandidateExamRestriction)
+            .filter(
+                CandidateExamRestriction.student_id == stu.id,
+                CandidateExamRestriction.exam_id.in_(exam_ids),
+            )
+            .order_by(CandidateExamRestriction.restricted_at.desc())
+            .all()
+        ):
+            if rest.exam_id not in latest_restrictions_by_exam:
+                latest_restrictions_by_exam[rest.exam_id] = rest
+            if rest.is_active and rest.exam_id not in active_restrictions_by_exam:
+                active_restrictions_by_exam[rest.exam_id] = rest
+
+    security_settings_by_exam = (
+        {
+            sec.exam_id: sec
+            for sec in db.query(ExaminationSecuritySettings)
+            .filter(ExaminationSecuritySettings.exam_id.in_(exam_ids))
+            .all()
+        }
+        if exam_ids
+        else {}
+    )
+    in_progress_attempt_ids = [
+        att.id
+        for att in latest_attempts_by_assignment.values()
+        if att.status == "IN_PROGRESS" and not att.is_locked
+    ]
+    active_sessions_by_attempt = (
+        {
+            sess.attempt_id: sess
+            for sess in db.query(ExamAttemptSession)
+            .filter(
+                ExamAttemptSession.attempt_id.in_(in_progress_attempt_ids),
+                ExamAttemptSession.is_active == True,
+            )
+            .all()
+        }
+        if in_progress_attempt_ids
+        else {}
+    )
+
     exams = []
     for assignment, exam in rows:
-        paper_key_count = (
-            db.query(ExamPaperAnswerKey)
-            .filter(ExamPaperAnswerKey.exam_id == exam.id)
-            .count()
-        )
+        paper_key_count = int(paper_key_counts.get(exam.id, 0))
         has_uploaded_paper = bool(exam.paper_file_name and exam.paper_file_path)
         paper_exam_mode = bool(
             has_uploaded_paper and paper_key_count == exam.total_questions
@@ -565,36 +632,12 @@ def get_my_exams(
         registration_deadline_at = exam.start_window - timedelta(hours=24)
         # Admin assigns students directly, so creation time does not gate exam access.
         registration_eligible = True
-        attempt = (
-            db.query(StudentExaminationAttempt)
-            .filter(StudentExaminationAttempt.assignment_id == assignment.id)
-            .order_by(StudentExaminationAttempt.attempt_number.desc())
-            .first()
-        )
-        restriction = _active_restriction(db, stu.id, exam.id)
-        latest_restriction = (
-            db.query(CandidateExamRestriction)
-            .filter(
-                CandidateExamRestriction.student_id == stu.id,
-                CandidateExamRestriction.exam_id == exam.id,
-            )
-            .order_by(CandidateExamRestriction.restricted_at.desc())
-            .first()
-        )
-        security_settings = (
-            db.query(ExaminationSecuritySettings)
-            .filter(ExaminationSecuritySettings.exam_id == exam.id)
-            .first()
-        )
+        attempt = latest_attempts_by_assignment.get(assignment.id)
+        restriction = active_restrictions_by_exam.get(exam.id)
+        latest_restriction = latest_restrictions_by_exam.get(exam.id)
+        security_settings = security_settings_by_exam.get(exam.id)
         if attempt and attempt.status == "IN_PROGRESS" and not attempt.is_locked:
-            exam_session = (
-                db.query(ExamAttemptSession)
-                .filter(
-                    ExamAttemptSession.attempt_id == attempt.id,
-                    ExamAttemptSession.is_active == True,
-                )
-                .first()
-            )
+            exam_session = active_sessions_by_attempt.get(attempt.id)
             idle_timeout = security_settings.session_idle_timeout_seconds if security_settings else 300
             heartbeat_expired = bool(
                 exam_session

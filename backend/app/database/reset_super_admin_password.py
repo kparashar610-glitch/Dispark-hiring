@@ -82,7 +82,7 @@ def main() -> int:
                 database_name = connection.execute(
                     text("SELECT DB_NAME()")
                 ).scalar_one()
-                expected_database = "DiasparkHiring"
+                expected_database = engine.url.database
             elif connection.dialect.name == "mysql":
                 database_name = connection.execute(
                     text("SELECT DATABASE()")

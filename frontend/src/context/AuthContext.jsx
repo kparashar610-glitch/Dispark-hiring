@@ -18,7 +18,11 @@ export function AuthProvider({ children }) {
       return null;
     }
   });
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => {
+    const hasToken = Boolean(localStorage.getItem('diaspark_access_token'));
+    const hasCachedUser = Boolean(localStorage.getItem('diaspark_user'));
+    return hasToken && !hasCachedUser;
+  });
 
   const refreshProfile = useCallback(async () => {
     const token = localStorage.getItem('diaspark_access_token');
@@ -118,6 +122,13 @@ export function AuthProvider({ children }) {
         localStorage.removeItem('diaspark_access_token');
         localStorage.removeItem('diaspark_refresh_token');
         localStorage.removeItem('diaspark_user');
+        try {
+          Object.keys(sessionStorage)
+            .filter((k) => k.startsWith('diaspark.dashboard.cache.'))
+            .forEach((k) => sessionStorage.removeItem(k));
+        } catch {
+          // Ignore storage errors
+        }
         setUser(null);
       }
     }

@@ -257,13 +257,29 @@ def list_profile_change_requests(
         .order_by(StudentProfileChangeRequest.created_at.asc())
         .all()
     )
+    if not rows:
+        return []
+    parsed_rows = [
+        (change_request, student, json.loads(change_request.proposed_values_json))
+        for change_request, student in rows
+    ]
+    college_ids = set()
+    for _, student, proposed_values in parsed_rows:
+        college_ids.add(student.college_id)
+        if proposed_values.get("college_id") is not None:
+            college_ids.add(int(proposed_values["college_id"]))
+    college_names = (
+        dict(
+            db.query(College.id, College.name)
+            .filter(College.id.in_(college_ids))
+            .all()
+        )
+        if college_ids
+        else {}
+    )
     requests = []
-    for change_request, student in rows:
-        current_college = db.query(College).filter(College.id == student.college_id).first()
-        proposed_values = json.loads(change_request.proposed_values_json)
-        proposed_college = db.query(College).filter(
-            College.id == int(proposed_values["college_id"])
-        ).first()
+    for change_request, student, proposed_values in parsed_rows:
+        proposed_college_id = int(proposed_values["college_id"])
         requests.append({
             "id": change_request.id,
             "student_id": student.id,
@@ -275,7 +291,7 @@ def list_profile_change_requests(
                 "full_name": student.full_name,
                 "mobile_number": student.mobile_number,
                 "college_id": student.college_id,
-                "college_name": current_college.name if current_college else "",
+                "college_name": college_names.get(student.college_id, ""),
                 "registration_number": student.registration_number,
                 "branch": student.branch,
                 "academic_year": student.academic_year,
@@ -288,7 +304,7 @@ def list_profile_change_requests(
             "proposed_values": {
                 **proposed_values,
                 "college_id": proposed_values["college_id"],
-                "college_name": proposed_college.name if proposed_college else "",
+                "college_name": college_names.get(proposed_college_id, ""),
             },
         })
     return requests
