@@ -24,6 +24,7 @@ export default function LiveMonitoringPage() {
   const [actionBusy, setActionBusy] = useState('');
   const [eventTypeFilter, setEventTypeFilter] = useState('');
   const [pauseLiveFeed, setPauseLiveFeed] = useState(false);
+  const [soundAlerts, setSoundAlerts] = useState(false);
   const [restrictionSearch, setRestrictionSearch] = useState('');
   const [restrictionStatus, setRestrictionStatus] = useState('');
   const [attemptTimeline, setAttemptTimeline] = useState({ loading: false, error: '', events: [] });
@@ -52,6 +53,45 @@ export default function LiveMonitoringPage() {
     const timer = setInterval(load, pollInterval);
     return () => clearInterval(timer);
   }, [pollInterval, connected]);
+
+  useEffect(() => {
+    if (!soundAlerts || !liveWsEvents.length) return;
+    const latest = liveWsEvents[0];
+    if (latest?.severity !== 'HIGH' && latest?.severity !== 'CRITICAL') return;
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      const ctx = new Ctx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = latest.severity === 'CRITICAL' ? 880 : 660;
+      gain.gain.value = 0.08;
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.16);
+    } catch {
+      // Ignore audio autoplay restrictions
+    }
+  }, [liveWsEvents, soundAlerts]);
+
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      const tag = event.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (event.key === 'r' || event.key === 'R') {
+        load();
+      } else if (event.key === 'p' || event.key === 'P') {
+        setPauseLiveFeed((v) => !v);
+      } else if (event.key === 'Escape') {
+        setSelectedAttempt(null);
+        setSettingsModal((prev) => ({ ...prev, open: false }));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const handleForceSubmit = async (attemptId) => {
     if (!window.confirm('Force submit and evaluate this student attempt now?')) return;

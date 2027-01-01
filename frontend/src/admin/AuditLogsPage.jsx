@@ -23,6 +23,7 @@ export default function AuditLogsPage() {
   const [pageSize, setPageSize] = useState(25);
   const [compactRows, setCompactRows] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [liveStream, setLiveStream] = useState(false);
 
   const load = () => {
     setLoading(true);
@@ -39,6 +40,12 @@ export default function AuditLogsPage() {
   useEffect(() => {
     load();
   }, []);
+
+  useEffect(() => {
+    if (!liveStream) return undefined;
+    const id = setInterval(load, 15000);
+    return () => clearInterval(id);
+  }, [liveStream]);
 
   const actions = [...new Set(logs.map((log) => log.action).filter(Boolean))].sort();
   const entities = [...new Set(logs.map((log) => log.entity_type).filter(Boolean))].sort();
