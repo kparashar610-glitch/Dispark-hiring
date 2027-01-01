@@ -103,6 +103,10 @@ export default function StudentRegistrationPage() {
       setError('Continue with Google before submitting your candidate details.');
       return;
     }
+    if (!/^\d{10}$/.test(form.mobile_number)) {
+      setError('Please enter a valid 10-digit phone number.');
+      return;
+    }
     setSubmitting(true);
     setError('');
     try {
@@ -300,16 +304,31 @@ export default function StudentRegistrationPage() {
                           </label>
                           <label className="grid gap-1.5 text-xs font-semibold text-slate-700">
                             Phone number <span className="text-red-500">*</span>
-                            <input
-                              required
-                              type="tel"
-                              minLength={10}
-                              maxLength={15}
-                              autoComplete="tel"
-                              value={form.mobile_number}
-                              onChange={(event) => updateField('mobile_number', event.target.value)}
-                              className={inputClass}
-                            />
+                            <div className="flex overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm transition focus-within:border-diaspark-500 focus-within:ring-4 focus-within:ring-diaspark-100">
+                              <span className="flex shrink-0 items-center border-r border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-600 select-none">
+                                +91
+                              </span>
+                              <input
+                                required
+                                type="tel"
+                                inputMode="numeric"
+                                minLength={10}
+                                maxLength={10}
+                                pattern="[0-9]{10}"
+                                title="Enter a valid 10-digit phone number"
+                                placeholder="e.g. 8435679136"
+                                autoComplete="tel-national"
+                                value={form.mobile_number}
+                                onChange={(event) => {
+                                  let digitsOnly = event.target.value.replace(/\D/g, '');
+                                  if (digitsOnly.length > 10 && digitsOnly.startsWith('91')) {
+                                    digitsOnly = digitsOnly.slice(2);
+                                  }
+                                  updateField('mobile_number', digitsOnly.slice(0, 10));
+                                }}
+                                className="w-full bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none placeholder:text-slate-400"
+                              />
+                            </div>
                           </label>
                           <label className="grid gap-1.5 text-xs font-semibold text-slate-700">
                             College <span className="text-red-500">*</span>

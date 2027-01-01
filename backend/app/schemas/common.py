@@ -107,7 +107,7 @@ class GoogleStudentRegistrationRequest(BaseModel):
     id_token: str = Field(min_length=1)
     google_access_token: Optional[SecretStr] = None
     full_name: str = Field(min_length=2, max_length=150)
-    mobile_number: str = Field(min_length=10, max_length=15)
+    mobile_number: str = Field(min_length=10, max_length=10, pattern=r"^\d{10}$")
     college_id: int
     branch: str = Field(min_length=2, max_length=100)
     academic_year: str = Field(min_length=2, max_length=30)

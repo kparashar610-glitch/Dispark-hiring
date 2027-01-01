@@ -1170,7 +1170,10 @@ export default function AdminDashboard() {
     }
   });
   const [refreshing, setRefreshing] = useState(false);
-  const [autoRefresh, setAutoRefresh] = useState(false);
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [chartType, setChartType] = useState('area');
+  const [rangePreset, setRangePreset] = useState('30D');
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [lastUpdated, setLastUpdated] = useState(null);
   const [analyticsError, setAnalyticsError] = useState('');
   const [drivesError, setDrivesError] = useState('');
@@ -1535,8 +1538,98 @@ export default function AdminDashboard() {
   const greeting = greetingHour < 12 ? 'Good morning' : greetingHour < 17 ? 'Good afternoon' : 'Good evening';
   const firstName = user?.full_name?.trim().split(/\s+/)[0] || 'Admin';
 
+  const totalAssignments =
+    (Number(kpis.pending_examinations) || 0) +
+    (Number(kpis.ongoing_examinations) || 0) +
+    (Number(kpis.submitted_examinations) || 0);
+  const pendingPct = totalAssignments ? Math.round(((Number(kpis.pending_examinations) || 0) / totalAssignments) * 100) : 0;
+  const ongoingPct = totalAssignments ? Math.round(((Number(kpis.ongoing_examinations) || 0) / totalAssignments) * 100) : 0;
+  const submittedPct = totalAssignments ? Math.max(0, 100 - pendingPct - ongoingPct) : 0;
+  const todayApplicants = trend.length ? Number(trend[trend.length - 1]?.registrations || 0) : 0;
+  const flaggedCount = Number(kpis.flagged_violations) || 0;
+  const proctorIntegrity = totalAssignments
+    ? Math.max(0, Math.min(100, 100 - (flaggedCount / Math.max(1, totalAssignments)) * 10)).toFixed(1)
+    : '100.0';
+  const pendingReviewsCount =
+    (Number(kpis.pending_student_approvals) || 0) + (Number(kpis.pending_profile_requests) || 0);
+
+  const overviewCards = [
+    {
+      label: 'CANDIDATES',
+      value: formatCount(kpis.total_students),
+      sub: `${formatCount(kpis.total_colleges)} colleges`,
+      icon: Users,
+      topBar: 'bg-teal-500',
+      iconBg: 'bg-teal-500 text-white',
+      stroke: '#14b8a6',
+      to: '/admin/students',
+      points: 'M0,18 Q18,14 36,15 T72,8 T108,10',
+    },
+    {
+      label: 'EXAMINATIONS',
+      value: `${formatCount(kpis.published_examinations)} Live`,
+      sub: `${formatCount(kpis.total_examinations)} Total · ${formatCount(kpis.upcoming_examinations)} Upcoming`,
+      icon: ClipboardList,
+      topBar: 'bg-purple-500',
+      iconBg: 'bg-purple-600 text-white',
+      stroke: '#9333ea',
+      to: '/admin/exams',
+      points: 'M0,16 Q20,16 40,12 T80,9 T108,6',
+    },
+    {
+      label: 'ACTIVE DRIVES',
+      value: formatCount(kpis.active_drives),
+      sub: `${formatCount(kpis.shortlisted_for_interview)} Shortlisted`,
+      icon: BriefcaseBusiness,
+      topBar: 'bg-amber-500',
+      iconBg: 'bg-amber-500 text-white',
+      stroke: '#f59e0b',
+      to: '/admin/drives',
+      points: 'M0,18 Q24,18 48,14 T84,11 T108,8',
+    },
+    {
+      label: 'IN PROGRESS',
+      value: formatCount(kpis.ongoing_examinations),
+      sub: 'Proctoring Active',
+      icon: Activity,
+      topBar: 'bg-blue-500',
+      iconBg: 'bg-blue-600 text-white',
+      stroke: '#2563eb',
+      to: '/admin/live-monitoring',
+      points: 'M0,15 Q18,12 36,16 T72,7 T108,12',
+    },
+    {
+      label: 'SUBMISSIONS',
+      value: formatCount(kpis.submitted_examinations),
+      sub: `${submittedPct}% Completion`,
+      icon: CheckCircle2,
+      topBar: 'bg-emerald-500',
+      iconBg: 'bg-emerald-600 text-white',
+      stroke: '#10b981',
+      to: '/admin/results',
+      points: 'M0,18 Q22,15 44,12 T78,9 T108,6',
+    },
+    {
+      label: 'PASS RATE',
+      value: formatPercent(passRate),
+      sub: `Avg Score: ${formatPercent(kpis.average_percentage, 0)}`,
+      icon: GraduationCap,
+      topBar: 'bg-indigo-600',
+      iconBg: 'bg-indigo-700 text-white',
+      stroke: '#4f46e5',
+      to: '/admin/results',
+      points: 'M0,17 Q20,13 40,14 T76,9 T108,7',
+    },
+  ];
+
+  const pipelineData = [
+    { name: 'Pending', value: Number(kpis.pending_examinations) || 0, color: '#f59e0b', pct: pendingPct },
+    { name: 'In Progress', value: Number(kpis.ongoing_examinations) || 0, color: '#10b981', pct: ongoingPct },
+    { name: 'Submitted', value: Number(kpis.submitted_examinations) || 0, color: '#2563eb', pct: submittedPct },
+  ];
+
   return (
-    <div className="dash-fade-up mx-auto max-w-[1600px] space-y-6 pb-8">
+    <div className="dash-fade-up mx-auto max-w-[1600px] space-y-5 pb-8">
       <style>{`
         @media print {
           .dashboard-print-hide { display: none !important; }
@@ -1545,113 +1638,312 @@ export default function AdminDashboard() {
           body { background: white !important; print-color-adjust: exact; }
         }
       `}</style>
-      {/* Executive Hero Banner */}
-      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-diaspark-950 via-diaspark-900 to-slate-950 p-6 text-white shadow-2xl shadow-diaspark-950/20 sm:p-8">
-        <div aria-hidden="true" className="absolute -right-20 -top-24 h-72 w-72 rounded-full bg-emerald-400/15 blur-3xl" />
-        <div aria-hidden="true" className="absolute -bottom-24 left-1/3 h-64 w-64 rounded-full bg-[#B8843F]/15 blur-3xl" />
-        <div aria-hidden="true" className="absolute right-10 top-6 h-32 w-32 rounded-full border border-[#B8843F]/20" />
 
-        <div className="relative flex flex-col gap-6">
-          <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
-            <div>
-              <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-[#B8843F]/40 bg-[#B8843F]/15 px-3 py-1 text-[11px] font-bold tracking-wider text-amber-200">
-                <Sparkles className="h-3.5 w-3.5" />
-                LUXARE EXECUTIVE OVERVIEW
-              </div>
-              <h1 className="text-2xl font-extrabold tracking-tight sm:text-4xl">
-                {greeting}, <span className="bg-gradient-to-r from-emerald-200 via-white to-amber-200 bg-clip-text text-transparent">{firstName}</span>
-              </h1>
-              <p className="mt-2 max-w-2xl text-sm text-emerald-100/80">
-                Real-time recruitment intelligence, hiring funnel conversions, proctoring alerts, and candidate leaderboards.
-              </p>
-            </div>
-
-            {/* Feature: Quick Command Bar + Live Auto-Refresh */}
-            <div className="dashboard-print-hide flex flex-col gap-2.5 sm:flex-row sm:items-center">
-              <QuickCommandBar isRecruitmentAdmin={isRecruitmentAdmin} isSuperAdmin={isSuperAdmin} />
-              <button
-                type="button"
-                onClick={() => setAutoRefresh((prev) => !prev)}
-                className={`inline-flex shrink-0 items-center justify-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
-                  autoRefresh
-                    ? 'border-emerald-400/60 bg-emerald-400/20 text-emerald-100 shadow-inner'
-                    : 'border-white/20 bg-white/10 text-white/90 hover:bg-white/15'
-                }`}
-                title="Toggle 30-second live auto-refresh"
-              >
-                <Radio className={`h-3.5 w-3.5 ${autoRefresh ? 'animate-pulse text-emerald-300' : 'text-slate-300'}`} />
-                {autoRefresh ? 'Live (30s)' : 'Auto-refresh'}
-              </button>
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-4 border-t border-white/10 pt-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap items-center gap-3 text-xs text-emerald-100/75">
-              <span className="inline-flex items-center gap-1.5">
-                <CalendarDays className="h-3.5 w-3.5 text-emerald-300" />
-                {new Date().toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}
-              </span>
-              {lastUpdated && (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-0.5 text-[11px]">
-                  <Clock className="h-3 w-3 text-emerald-300" />
-                  Updated {lastUpdated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                </span>
-              )}
-              {data && (
-                <span className="text-[11px] text-emerald-100/70">
-                  Snapshot age {Math.max(0, Math.floor((Date.now() - (lastUpdated?.getTime() || Date.now())) / 60000))} min
-                </span>
-              )}
-            </div>
-
-            <div className="dashboard-print-hide flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-white/20"
-              >
-                <Printer className="h-3.5 w-3.5" />
-                Print view
-              </button>
-              <button
-                type="button"
-                onClick={() => void copyKpiSummary()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-white/20"
-              >
-                <Copy className="h-3.5 w-3.5" />
-                Copy summary
-              </button>
-              <button
-                type="button"
-                onClick={handleExportCsv}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-white/20"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Export CSV
-              </button>
-              {isRecruitmentAdmin && (
-                <Link
-                  to="/admin/students"
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-white/20"
-                >
-                  <Upload className="h-3.5 w-3.5" />
-                  Candidates
-                </Link>
-              )}
-              <Link
-                to="/admin/exams"
-                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-300 to-teal-200 px-4 py-2 text-xs font-extrabold text-diaspark-950 shadow-lg shadow-black/20 transition hover:brightness-105"
-              >
-                <Layers3 className="h-3.5 w-3.5" />
-                Manage Exams
-              </Link>
-            </div>
+      {/* Top Overview Header */}
+      <div className="flex flex-col gap-3 border-b border-slate-200/80 pb-4 lg:flex-row lg:items-center lg:justify-between">
+        <div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 sm:text-[26px]">
+              Dashboard / Overview
+            </h1>
+            <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 ring-1 ring-emerald-200">
+              LIVE
+            </span>
+            <span className="text-xs font-medium text-slate-500">Primary Recruitment Stream</span>
           </div>
         </div>
-      </section>
 
-      {/* Feature #1: Action Center Alert Strip */}
-      <ActionCenterStrip kpis={kpis} isRecruitmentAdmin={isRecruitmentAdmin} />
+        <div className="dashboard-print-hide flex flex-col items-start gap-1.5 lg:items-end">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSettingsOpen((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50"
+            >
+              <UserCog className="h-3.5 w-3.5 text-slate-500" />
+              Settings
+            </button>
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50"
+            >
+              <Download className="h-3.5 w-3.5 text-slate-500" />
+              Export Report
+            </button>
+            {isRecruitmentAdmin && (
+              <Link
+                to="/admin/drives"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-800"
+              >
+                + Launch Drive
+              </Link>
+            )}
+            <Link
+              to="/admin/exams"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-diaspark-900 px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-diaspark-950"
+            >
+              <CalendarDays className="h-3.5 w-3.5" />
+              Schedule Exam
+            </Link>
+          </div>
+          <div className="flex items-center gap-2 text-[11px] font-medium text-emerald-700">
+            <span className={`h-2 w-2 rounded-full ${autoRefresh ? 'animate-pulse bg-emerald-500' : 'bg-slate-400'}`} />
+            <span>{autoRefresh ? 'Connected • Auto-Syncing live candidate data' : 'Auto-refresh paused'}</span>
+            {lastUpdated && (
+              <span className="text-slate-400">
+                · Updated {lastUpdated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Real-Time Status Summary Strip */}
+      <Panel className="p-4">
+        <div className="mb-3 flex items-center justify-between">
+          <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-700">
+            REAL-TIME STATUS SUMMARY
+          </p>
+          <button
+            type="button"
+            onClick={() => void loadAnalytics(true)}
+            disabled={refreshing}
+            className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700 hover:text-emerald-900 disabled:opacity-60"
+          >
+            <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
+            {refreshing ? 'Syncing…' : 'Live real-time sync'}
+          </button>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          {[
+            { label: 'Active drives', value: formatCount(kpis.active_drives), icon: BriefcaseBusiness, tone: 'bg-emerald-50 text-emerald-700' },
+            { label: "Today's applicants", value: `+${formatCount(todayApplicants)}`, icon: Users, tone: 'bg-blue-50 text-blue-700' },
+            { label: 'Live testing sessions', value: formatCount(kpis.ongoing_examinations), icon: Activity, tone: 'bg-rose-50 text-rose-600' },
+            { label: 'Proctor integrity score', value: `${proctorIntegrity}%`, icon: ShieldCheck, tone: 'bg-emerald-50 text-emerald-700' },
+            { label: 'Pending reviews', value: formatCount(pendingReviewsCount), icon: ClipboardList, tone: 'bg-amber-50 text-amber-700' },
+          ].map((item) => {
+            const Icon = item.icon;
+            return (
+              <div key={item.label} className="flex items-center gap-3 rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2.5">
+                <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${item.tone}`}>
+                  <Icon className="h-4 w-4" />
+                </span>
+                <div>
+                  <p className="text-[11px] font-medium text-slate-500">{item.label}</p>
+                  <p className="text-base font-extrabold text-slate-900">{item.value}</p>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </Panel>
+
+      {/* 6 KPI Cards Row */}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+        {overviewCards.map((card) => {
+          const Icon = card.icon;
+          return (
+            <Link
+              key={card.label}
+              to={card.to}
+              className="group relative overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
+            >
+              <div className={`absolute inset-x-0 top-0 h-1 ${card.topBar}`} />
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                    {card.label}
+                  </p>
+                  <p className="mt-1.5 text-2xl font-extrabold tracking-tight text-slate-900">
+                    {card.value}
+                  </p>
+                  <p className="mt-1 text-[11px] font-medium text-slate-500">{card.sub}</p>
+                </div>
+                <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl shadow-sm ${card.iconBg}`}>
+                  <Icon className="h-4 w-4" />
+                </span>
+              </div>
+              <svg viewBox="0 0 108 22" className="mt-3 h-5 w-full overflow-visible" fill="none">
+                <path d={card.points} stroke={card.stroke} strokeWidth="2" strokeLinecap="round" />
+              </svg>
+            </Link>
+          );
+        })}
+      </div>
+
+      {/* Main Velocity Chart + Pipeline & Proctoring Column */}
+      <div className="grid gap-5 lg:grid-cols-12">
+        <Panel className="p-5 lg:col-span-8">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-extrabold uppercase tracking-wider text-slate-800">
+                RECRUITMENT VELOCITY & LIVE CANDIDATE ACTIVITY
+              </p>
+              <div className="mt-1.5 flex items-center gap-4 text-[11px] font-semibold text-slate-500">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                  Candidate registrations
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-purple-600" />
+                  Exam assignments
+                </span>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold">
+                {['area', 'bar'].map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setChartType(mode)}
+                    className={`rounded-md px-2.5 py-1 capitalize transition ${
+                      chartType === mode ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    {mode}
+                  </button>
+                ))}
+              </div>
+              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold">
+                {[
+                  { key: '7D', days: 7 },
+                  { key: '30D', days: 30 },
+                  { key: 'All', days: null },
+                ].map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => {
+                      setRangePreset(opt.key);
+                      if (opt.days) applyDatePreset(opt.days);
+                      else clearFilters();
+                    }}
+                    className={`rounded-md px-2.5 py-1 transition ${
+                      rangePreset === opt.key ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    {opt.key}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-4 h-64 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              {chartType === 'area' ? (
+                <AreaChart data={trend} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="regGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#10b981" stopOpacity={0.22} />
+                      <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+                    </linearGradient>
+                    <linearGradient id="examGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#9333ea" stopOpacity={0.18} />
+                      <stop offset="95%" stopColor="#9333ea" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
+                  <XAxis dataKey="date" tick={{ fontSize: 11, fill: '#64748b' }} tickFormatter={(v) => v?.slice(5) || ''} />
+                  <YAxis tick={{ fontSize: 11, fill: '#64748b' }} allowDecimals={false} />
+                  <Tooltip />
+                  <Area type="monotone" dataKey="registrations" name="Candidate Registrations" stroke="#10b981" strokeWidth={2.2} fill="url(#regGrad)" />
+                  <Area type="monotone" dataKey="exam_assignments" name="Exam Assignments" stroke="#9333ea" strokeWidth={2.2} fill="url(#examGrad)" />
+                </AreaChart>
+              ) : (
+                <BarChart data={trend} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
+                  <XAxis dataKey="date" tick={{ fontSize: 11, fill: '#64748b' }} tickFormatter={(v) => v?.slice(5) || ''} />
+                  <YAxis tick={{ fontSize: 11, fill: '#64748b' }} allowDecimals={false} />
+                  <Tooltip />
+                  <Bar dataKey="registrations" name="Candidate Registrations" fill="#10b981" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="exam_assignments" name="Exam Assignments" fill="#9333ea" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              )}
+            </ResponsiveContainer>
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3 text-[11px] text-slate-600">
+            <span className="inline-flex items-center gap-1.5 font-bold text-slate-700">
+              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+              Recent:
+            </span>
+            {logs.slice(0, 2).map((log) => (
+              <span key={log.id} className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-700">
+                {log.action.replaceAll('_', ' ')} · {log.actor_email || 'System'}
+              </span>
+            ))}
+            {!logs.length && (
+              <span className="text-slate-400">Live recruitment activity will appear here.</span>
+            )}
+          </div>
+        </Panel>
+
+        <div className="flex flex-col gap-5 lg:col-span-4">
+          <Panel className="p-5">
+            <p className="text-xs font-extrabold uppercase tracking-wider text-slate-800">
+              REAL-TIME ASSESSMENT PIPELINE
+            </p>
+            <div className="relative mt-3 flex h-44 items-center justify-center">
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={pipelineData}
+                    dataKey="value"
+                    nameKey="name"
+                    innerRadius={52}
+                    outerRadius={72}
+                    paddingAngle={3}
+                  >
+                    {pipelineData.map((entry) => (
+                      <Cell key={entry.name} fill={entry.color} />
+                    ))}
+                  </Pie>
+                  <Tooltip />
+                </PieChart>
+              </ResponsiveContainer>
+              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                <span className="text-2xl font-extrabold text-slate-900">{formatCount(totalAssignments)}</span>
+                <span className="text-[11px] font-medium text-slate-500">Assignments</span>
+              </div>
+            </div>
+            <div className="mt-2 space-y-2 text-xs">
+              {pipelineData.map((item) => (
+                <div key={item.name} className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-2 font-medium text-slate-600">
+                    <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: item.color }} />
+                    {item.name}
+                  </span>
+                  <span className="font-bold text-slate-900">{item.pct}%</span>
+                </div>
+              ))}
+            </div>
+          </Panel>
+
+          <Panel className="p-4">
+            <div className="flex items-start gap-2.5">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-rose-50 text-rose-600">
+                <ShieldAlert className="h-4 w-4" />
+              </span>
+              <div>
+                <p className="text-xs font-extrabold uppercase tracking-wider text-slate-800">
+                  PROCTORING ALERTS & INTEGRITY MONITORING
+                </p>
+                <p className="mt-1 text-xs text-slate-600">
+                  {formatCount(kpis.active_restrictions)} Active Restrictions · {formatCount(kpis.flagged_violations)} Flagged Review Required
+                </p>
+              </div>
+            </div>
+          </Panel>
+        </div>
+      </div>
+
+      {/* Collapsible Settings & Filters Drawer */}
+      {settingsOpen && (
+        <>
+          <ActionCenterStrip kpis={kpis} isRecruitmentAdmin={isRecruitmentAdmin} />
 
       <Panel className="dashboard-print-hide p-4 sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1838,6 +2130,8 @@ export default function AdminDashboard() {
           {summaryCopyMessage && <span role="status" className="text-xs text-slate-600">{summaryCopyMessage}</span>}
         </div>
       </Panel>
+        </>
+      )}
 
       {(comparisonError || comparison) && (
         <Panel className="p-4 sm:p-5">
